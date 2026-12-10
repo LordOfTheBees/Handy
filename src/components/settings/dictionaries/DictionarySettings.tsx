@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
 import { commands, type Dictionary, type DictionaryEntry } from "@/bindings";
 import { useSettings } from "@/hooks/useSettings";
+import { isComposingKeyEvent } from "@/lib/utils/keyboard";
+import { notify } from "@/stores/noticeStore";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { Switch } from "../../ui/Switch";
@@ -60,11 +61,7 @@ export const DictionarySettings: React.FC = () => {
       ? t("settings.dictionaries.generalName")
       : dictionary.name;
   const preview = useMemo(
-    () =>
-      parseTermList(
-        bulkText,
-        selected?.entries.map((entry) => entry.term) ?? [],
-      ),
+    () => parseTermList(bulkText, selected?.entries ?? []),
     [bulkText, selected],
   );
   const conflicts = findConflicts(dictionaries, displayName);
@@ -85,7 +82,7 @@ export const DictionarySettings: React.FC = () => {
       return true;
     } catch (error) {
       console.error("Failed to save dictionaries:", error);
-      toast.error(t("settings.dictionaries.saveError"));
+      notify({ title: t("settings.dictionaries.saveError") });
       return false;
     } finally {
       setSaving(false);
@@ -110,7 +107,7 @@ export const DictionarySettings: React.FC = () => {
           keyOf(displayName(item)) === keyOf(name),
       )
     ) {
-      toast.error(t("settings.dictionaries.invalidName"));
+      notify({ title: t("settings.dictionaries.invalidName") });
       return;
     }
     const id = `dict_${crypto.randomUUID().replace(/-/g, "")}`;
@@ -135,7 +132,7 @@ export const DictionarySettings: React.FC = () => {
             keyOf(displayName(item)) === keyOf(name)),
       )
     ) {
-      toast.error(t("settings.dictionaries.invalidName"));
+      notify({ title: t("settings.dictionaries.invalidName") });
       return;
     }
     await replaceSelected({ ...selected, name });
@@ -200,7 +197,7 @@ export const DictionarySettings: React.FC = () => {
       ) ||
       new Set(variants.map(keyOf)).size !== variants.length
     ) {
-      toast.error(t("settings.dictionaries.invalidEntry"));
+      notify({ title: t("settings.dictionaries.invalidEntry") });
       return;
     }
     const entry: DictionaryEntry = { term, variants };
@@ -218,13 +215,13 @@ export const DictionarySettings: React.FC = () => {
     });
   };
 
+  const importChangeCount =
+    preview.addedTerms.length + preview.addedVariants.length;
   const importTerms = async () => {
-    if (!selected || preview.terms.length === 0) return;
-    const entries = [
-      ...selected.entries,
-      ...preview.terms.map((term) => ({ term, variants: [] })),
-    ];
-    if (await replaceSelected({ ...selected, entries })) setBulkText("");
+    if (!selected || importChangeCount === 0) return;
+    if (await replaceSelected({ ...selected, entries: preview.entries })) {
+      setBulkText("");
+    }
   };
 
   const visibleEntries =
@@ -265,6 +262,7 @@ export const DictionarySettings: React.FC = () => {
           value={newName}
           onChange={(event) => setNewName(event.target.value)}
           onKeyDown={(event) => {
+            if (isComposingKeyEvent(event.nativeEvent)) return;
             if (event.key === "Enter") void createDictionary();
           }}
           placeholder={t("settings.dictionaries.newName")}
@@ -500,13 +498,33 @@ export const DictionarySettings: React.FC = () => {
                 <div className="text-sm space-y-1">
                   <p>
                     {t("settings.dictionaries.preview", {
-                      add: preview.terms.length,
+                      add: preview.addedTerms.length,
+                      variants: preview.addedVariants.length,
+                      conflicts: preview.conflicts.length,
                       duplicates: preview.duplicates.length,
                       invalid: preview.invalid.length,
                     })}
                   </p>
-                  {preview.terms.length > 0 && (
-                    <p className="break-words">{preview.terms.join(" · ")}</p>
+                  {preview.addedTerms.length > 0 && (
+                    <p className="break-words">
+                      {t("settings.dictionaries.newTerms", {
+                        terms: preview.addedTerms.join(" · "),
+                      })}
+                    </p>
+                  )}
+                  {preview.addedVariants.length > 0 && (
+                    <p className="break-words">
+                      {t("settings.dictionaries.newVariants", {
+                        variants: preview.addedVariants.join(" · "),
+                      })}
+                    </p>
+                  )}
+                  {preview.conflicts.length > 0 && (
+                    <p className="text-error break-words">
+                      {t("settings.dictionaries.importConflicts", {
+                        terms: preview.conflicts.join(", "),
+                      })}
+                    </p>
                   )}
                   {preview.duplicates.length > 0 && (
                     <p className="text-ink-3 break-words">
@@ -526,10 +544,10 @@ export const DictionarySettings: React.FC = () => {
               )}
               <Button
                 onClick={importTerms}
-                disabled={saving || preview.terms.length === 0}
+                disabled={saving || importChangeCount === 0}
               >
                 {t("settings.dictionaries.import", {
-                  count: preview.terms.length,
+                  count: importChangeCount,
                 })}
               </Button>
             </div>
